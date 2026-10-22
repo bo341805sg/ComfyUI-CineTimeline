@@ -1,3 +1,7 @@
+## 2026-10-12 原生 H3 迁移
+
+当前关键帧与多模态正式工作流已移除 T8 节点和默认关闭的语义桥。CineTimeline 的 `CineH3AVDecode` 封装原生 `VAEDecode` / `VAEDecodeAudio`；参考路由调用原生 H3 条件节点。旧双时钟示例属于历史资料，不能作为当前免 T8 工作流使用。
+
 # ComfyUI-CineTimeline
 
 面向 AI 电影生产的 ComfyUI 多镜头、多参考时间轴。时间轴只描述电影结构，模型
@@ -112,35 +116,12 @@ H3 长度，Trim 后只在交付端以最后可见帧/静音补足时间轴请�
    默认将完整混音标准化到 `-15 LUFS / -1 dBTP`，再保存带原生镜头声音与背景音乐
    的完整影片。
 
-### MiniMax H3 分段级二次采样（实验）
+### MiniMax H3 固定 RTX VSR 后处理
 
-每个分段可选择 `单次采样（不做二次采样）`、`RTX VSR` 或潜空间高质量精修。
-单次采样模式直接使用首次 H3 采样的解码画面与声音，工作流通过惰性路由跳过所有
-放大、VAE 重编码和第二次采样节点，适合预览、快速迭代或首次采样画质已经足够的镜头。
-
-H3 生成参数可加入可选 `second_pass`。该功能默认关闭；开启后，每个片段在第一次 H3
-采样后独立执行 NVIDIA RTX Video Super Resolution、H3 VAE 重编码和低降噪第二次采样，
-然后强制把第一次采样的音频 latent 放回最终 AV latent。这样二次采样只改善画面，不会
-重新生成对白；下一片段的连续性参考读取精修后的可见末帧。
-
-```json
-{
-  "second_pass": {
-    "enabled": true,
-    "upscaler": "nvidia_rtx_vsr",
-    "scale": 1.5,
-    "quality": "ULTRA",
-    "steps": 3,
-    "denoise": 0.3,
-    "preserve_original_audio": true
-  }
-}
-```
-
-当前实验链路要求安装 `Nvidia_RTX_Nodes_ComfyUI` 与
-`ComfyUI-PT_H3ConcatAVLatent`。目标宽高会自动对齐到 H3 所需的 32 像素网格；例如
-`864x480` 的 `1.5x` 配置输出 `1312x736`。在完成固定素材 A/B 之前，不应把该选项设为
-正式工作流默认值。
+正式生产工作流只保留一条画面后处理路线：首次 H3 采样解码后直接执行 NVIDIA RTX
+Video Super Resolution，再与首次采样的原始声音一起裁切和封装。时间轴不再显示采样方案
+选项，也不再包含 Learned Latent + H3 四步精修或 RTX 重编码 + H3 三步精修两条二采链。
+该路线只要求 `Nvidia_RTX_Nodes_ComfyUI`，不再依赖二采专用的 AV latent 重组节点。
 
 两个保存节点在正式示例中默认设为“不随顶部一键运行执行”。时间轴的“生成当前片段”
 按钮只定向运行片段保存分支；“串联完整影片”按钮只定向运行手动串联与成片保存分支。
@@ -174,7 +155,7 @@ Renderer 会把全局身份、参考映射和视觉负面约束并入第一段�
 末尾。最终发给 H3 的三个字段始终各出现一次，并保持官方顺序。
 
 正式运行依赖为 ComfyUI、KJNodes 的
-`MiniMaxH3MemoryEfficientSageAttentionPatch` 与 `minimax-h3-audio-T8 1.3.2`。
+`MiniMaxH3MemoryEfficientSageAttentionPatch`。当前 H3 条件构建与音视频解码使用 ComfyUI 原生接口，不依赖 T8 插件。
 选择“运动上下文续接”时额外依赖独立 GPL-3.0 插件 `ComfyUI-H3-Motion-Context`；
 CineTimeline 本身仍为 Apache-2.0，两者保持独立安装和许可边界。
 ReservedVRAM 只保留为独立显存诊断工具，不进入生产画布；UniBlockSwap 不属于正式
@@ -422,3 +403,10 @@ LTX/SeedVR 的扩散模型与 VAE 放到所选 GPU，CLIP 放到 CPU。ComfyUI �
   且切点音频跳变仅为全片相邻采样差 99 分位的 1.16 倍，未出现黑帧或明显爆音。
 
 Apache-2.0 License。
+
+## 2026-10-22 更新汇总
+
+- H3 原生解码与参考路由更新。
+- 每个片段保留一个当前结果，成功生成后原子覆盖；失败保留原结果。
+- 队列控件绑定、关键帧与界面文案改进。
+- 验证：33 项 unittest、关键帧断言和队列控件 JavaScript 测试。旧单体 `nodes.py` 测试已不适用于当前拆分架构，不包含在本次发布中。

@@ -24,7 +24,7 @@ class ReferenceRouterTests(unittest.TestCase):
             {"media_type": "video", "reference_type": "video", "asset_id": "v.mp4", "ordinal": 1},
             {"media_type": "audio", "reference_type": "audio", "asset_id": "a.wav", "ordinal": 1},
         ]}
-        with patch.object(router, "_conditioning_builder", return_value=builder), \
+        with patch.object(router, "_build_native_conditioning", side_effect=builder), \
              patch.object(router, "_load_image", return_value="IMAGE"), \
              patch.object(router, "_load_video", return_value=("FRAMES", "SOUNDTRACK")), \
              patch.object(router, "_load_audio", return_value="AUDIO"):
@@ -32,10 +32,10 @@ class ReferenceRouterTests(unittest.TestCase):
                 "clip", "vvae", "avae", "prompt", 864, 480, 124, json.dumps(plan)
             )
         self.assertEqual(result[0], "conditioning")
-        self.assertEqual(captured["args"][19], {"ref_image_1": "IMAGE"})
-        self.assertEqual(captured["args"][20], {"ref_video_1": "FRAMES"})
-        self.assertEqual(captured["args"][21], {"ref_video_audio_1": "SOUNDTRACK"})
-        self.assertEqual(captured["args"][22], {"ref_audio_1": "AUDIO"})
+        self.assertEqual(captured["args"][9], {"ref_image_1": "IMAGE"})
+        self.assertEqual(captured["args"][10], {"ref_video_1": "FRAMES"})
+        self.assertEqual(captured["args"][11], {"ref_video_audio_1": "SOUNDTRACK"})
+        self.assertEqual(captured["args"][12], {"ref_audio_1": "AUDIO"})
         report = json.loads(result[5].splitlines()[-1])
         self.assertEqual(report["videos"], 1)
         self.assertEqual(report["video_soundtracks"], 1)
@@ -54,13 +54,13 @@ class ReferenceRouterTests(unittest.TestCase):
             {"media_type": "image", "reference_type": "first_frame", "asset_id": "first.png", "ordinal": 1},
             {"media_type": "image", "reference_type": "last_frame", "asset_id": "last.png", "ordinal": 2},
         ]}
-        with patch.object(router, "_conditioning_builder", return_value=builder), \
+        with patch.object(router, "_build_native_conditioning", side_effect=builder), \
              patch.object(router, "_load_image", side_effect=["FIRST", "LAST"]):
             router.CineTimelineH3ReferenceConditioning().build(
                 "clip", "vvae", "avae", "prompt", 864, 480, 124, json.dumps(plan)
             )
-        self.assertEqual(captured["args"][17:19], ("FIRST", "LAST"))
-        self.assertEqual(captured["args"][19], {})
+        self.assertEqual(captured["args"][7:9], ("FIRST", "LAST"))
+        self.assertEqual(captured["args"][9], {})
 
 
 if __name__ == "__main__":

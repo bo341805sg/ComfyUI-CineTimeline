@@ -150,8 +150,6 @@ class CineTimelineKeyframePlan:
         generation = requested
         while generation % 17 != 5:
             generation += 1
-        metadata = shot.get("metadata") if isinstance(shot.get("metadata"), dict) else {}
-        mode = str(metadata.get("postprocess_mode") or "rtx_vsr")
         previous_shot = shots[index - 1] if extension else None
         previous_version = None
         if previous_shot is not None:
@@ -179,11 +177,12 @@ class CineTimelineKeyframePlan:
                           "source_latent_path": str((previous_version or {}).get("latent_path", "")),
                           "source_latent_sha256": str((previous_version or {}).get("latent_sha256", "")).lower(),
                           "shot_id": plan["segment_id"], "render_run_id": run_id,
-                          "save_prefix": f"CineTimeline/Latents/{safe_shot}/{safe_run}/continuation"}
-        # New graphs select postprocessing independently; preserve legacy sockets.
-        return (model, plan["prompt"], generation, mode == "hq_latent",
+                          "save_prefix": f"ComfyOS/CineTimeline/Latents/{safe_shot}/{safe_run}/continuation"}
+        # Preserve legacy output positions while fixing production to RTX VSR
+        # only. Both former H3 second-pass selectors are permanently disabled.
+        return (model, plan["prompt"], generation, False,
                 json.dumps(extension_plan, ensure_ascii=False), json.dumps(plan, ensure_ascii=False),
-                mode == "single_pass")
+                False)
 
 
 class CineTimelineH3KeyframeConditioning:
@@ -205,7 +204,7 @@ class CineTimelineH3KeyframeConditioning:
     CATEGORY = "CineTimeline/Keyframe/internal"
 
     def build(self, clip, video_vae, audio_vae, prompt, width, height, length, keyframe_plan_json):
-        from .reference_router import _conditioning_builder, _load_image
+        from .reference_router import _build_native_conditioning, _load_image
         from comfy_extras.nodes_minimax_h3 import MiniMaxH3AddGuide
         plan = json.loads(keyframe_plan_json or "{}")
         # Keyframe pictures are injected through MiniMaxH3AddGuide below, not
@@ -214,9 +213,8 @@ class CineTimelineH3KeyframeConditioning:
         # the base conditioning validator does not demand nonexistent Ref2VA
         # ports while preserving the surrounding semantic description.
         routing_prompt = _neutralize_keyframe_media_tags(prompt)
-        values = list(_conditioning_builder()(clip, video_vae, audio_vae, routing_prompt, int(width), int(height),
-                                               int(length), "auto", "native", 0.35, True, 1, True,
-                                               "match", "official_2_to_15s", None, None, None, None,
+        values = list(_build_native_conditioning(clip, video_vae, audio_vae, routing_prompt, int(width), int(height),
+                                               int(length), None, None,
                                                {}, {}, {}, {}))
         positive, latent = values[0], values[1]
         refinement_conditioning = positive

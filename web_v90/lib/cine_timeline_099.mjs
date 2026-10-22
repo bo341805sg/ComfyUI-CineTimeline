@@ -1,15 +1,11 @@
+import { resolveTimelineQueueWidgets } from "./cine_queue_widgets.mjs?v=1";
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
-import { languageSelect, localizeDom, onLocaleChange, tr } from "./cine_i18n_099.mjs?v=5";
+import { languageSelect, localizeDom, onLocaleChange, tr } from "./cine_i18n_099.mjs?v=6";
 
 console.info("[CineTimeline] v0.11.0 dialogue validation routing loaded");
 
 const TIMELINE_LAYOUT_VERSION = 71;
-function shotDisplayLabel(shots, shot) {
-  const index = shots.findIndex(item => item.shot_id === shot.shot_id);
-  const title = String(shot.title || shot.metadata?.title || "").trim();
-  return `第${index + 1}段${title ? " · " + title : ""}`;
-}
 const TIMELINE_SIZE_LAYOUT_VERSION = 7;
 const TIMELINE_DEFAULT_HEIGHT = 920;
 const TIMELINE_MIN_NODE_HEIGHT = 720;
@@ -628,9 +624,11 @@ class CineTimelineWidget {
   }
 
   ensureShotRenderMetadata(shot) {
+    this.state.metadata ??= {};
+    this.state.metadata.single_result_storage_id ||= globalThis.crypto.randomUUID().replaceAll("-", "");
     shot.metadata = shot.metadata && typeof shot.metadata === "object" ? shot.metadata : {};
     const raw = shot.metadata.render && typeof shot.metadata.render === "object" ? shot.metadata.render : {};
-    const versions = Array.isArray(raw.versions)
+    let versions = Array.isArray(raw.versions)
       ? raw.versions.filter((item) => item && typeof item === "object" && String(item.version_id || "").trim())
       : [];
     for (const version of versions) {
@@ -640,6 +638,7 @@ class CineTimelineWidget {
     }
     let active = String(raw.active_version || "");
     if (!versions.some((item) => item.version_id === active)) active = versions.at(-1)?.version_id || "";
+    versions = versions.filter(item => item.version_id === active).slice(-1);
     let status = Object.prototype.hasOwnProperty.call(RENDER_LABELS, raw.status)
       ? raw.status
       : versions.length
@@ -726,7 +725,9 @@ class CineTimelineWidget {
     }
     render.status = "generated";
     render.active_version = version.version_id;
-    render.versions = [...render.versions.filter((item) => item.version_id !== version.version_id), version];
+    render.versions = [version];
+    targetShot.metadata.native_preview = {asset_id: version.asset_id, storage_type: version.storage_type, version_id: version.version_id};
+    for (const key of ["checkpoint_run_id", "repair_preview", "upscale_preview", "postprocess_preview"]) delete targetShot.metadata[key];
     if (String(this.state.metadata?.render_target_shot_id || "").trim() === targetId) {
       delete this.state.metadata.render_target_shot_id;
     }
@@ -973,6 +974,13 @@ class CineTimelineWidget {
   }
 
   persistStateOnly() {
+    const binding = resolveTimelineQueueWidgets(this.node.widgets, this.sourceWidget);
+    if (binding.source) this.sourceWidget = binding.source;
+    if (binding.target) this.targetWidget = binding.target;
+    if (binding.run) this.runWidget = binding.run;
+    if (this.targetWidget && this.targetWidget === this.runWidget) {
+      throw new Error("CineTimeline queue target/run widgets must be distinct");
+    }
     // Execution preparation must not normalize, call widget callbacks, or
     // rebuild the editor. It only serializes the exact authoring state that
     // is currently visible so graphToPrompt can capture it unchanged.
@@ -1303,71 +1311,6 @@ class CineTimelineWidget {
     return [result.subfolder, result.name].filter(Boolean).join("/");
   }
 
-  async buildImportedCache(shot, version) {
-    if (this.importCacheBusy) return;
-    this.importCacheBusy = true;
-    version.cache_status = "preparing";
-    this.sync();
-    try {
-      const graph = this.node.graph || app.graph;
-      const serialized = await app.graphToPrompt(graph);
-      const output = serialized.output || {};
-      const exact = Object.entries(output).filter(([,n]) => n.class_type === "CineExactSegment");
-      const conditions = Object.entries(output).filter(([,n]) => ["CineTimelineH3ReferenceConditioning", "CineTimelineH3KeyframeConditioning"].includes(n.class_type));
-      if (exact.length !== 1 || conditions.length !== 1) throw new Error("无法唯一识别本工作流的原生尺寸和VAE，请保留一条CineTimeline生成链后重试");
-      const inputs = {video_vae:exact[0][1].inputs.video_vae, audio_vae:exact[0][1].inputs.audio_vae,
-        width:conditions[0][1].inputs.width, height:conditions[0][1].inputs.height,
-        asset_id:version.asset_id,version_id:version.version_id,duration:version.clip_duration_seconds};
-      const allowed = new Set(["VAELoader","SelectVAEDevice","CineNativeResolution","PrimitiveInt","PrimitiveFloat"]);
-      const prompt = {}, pending = Object.values(inputs).filter(v=>Array.isArray(v)&&v.length===2).map(v=>String(v[0]));
-      while (pending.length) {
-        const id = pending.pop(); if (prompt[id]) continue;
-        const n = output[id];
-        if (!n || !allowed.has(n.class_type)) throw new Error("续接缓存依赖包含非VAE/尺寸节点，已停止，避免触发主工作流");
-        prompt[id] = n;
-        for (const v of Object.values(n.inputs || {})) if (Array.isArray(v)&&v.length===2) pending.push(String(v[0]));
-      }
-      let cacheId = "cine_import_cache";
-      while (output[cacheId]) cacheId += "_";
-      prompt[cacheId] = {class_type:"CineImportAVCache",inputs};
-      const queued = await api.queuePrompt(0,{output:prompt,workflow:{}});
-      if (!queued?.prompt_id) throw new Error("缓存任务未返回编号");
-      version.cache_prompt_id = queued.prompt_id;
-      this.transientMessage = "视频已导入，续接缓存已排队；不运行主模型采样。";
-      this.sync();
-      let result;
-      for (let i=0;i<1800;i++) {
-        const response = await api.fetchApi(`/history/${encodeURIComponent(queued.prompt_id)}`);
-        if (!response.ok) throw new Error("缓存任务状态读取失败，可稍后重试");
-        const history = (await response.json())[queued.prompt_id];
-        if (history) {
-          if (history.status?.status_str === "error") throw new Error("VAE缓存任务失败，请查看任务错误并重试");
-          const text = history.outputs?.[cacheId]?.text?.[0];
-          if (text) { result = JSON.parse(text); break; }
-          if (history.status?.completed) throw new Error("任务结束但未返回缓存");
-        }
-        await new Promise(resolve=>setTimeout(resolve,1000));
-      }
-      if (!result) throw new Error("等待缓存超时，请查看任务队列");
-      const current = this.state.shots.find(s=>s.shot_id===shot.shot_id);
-      const render = current && this.ensureShotRenderMetadata(current);
-      const saved = render?.versions.find(v=>v.version_id===version.version_id);
-      if (!saved || saved.asset_id !== result.asset_id || result.version_id !== version.version_id) throw new Error("分段或视频版本已改变，未绑定旧缓存");
-      if (!result.latent_path || !/^[a-f0-9]{64}$/.test(result.latent_sha256 || "")) throw new Error("缓存校验信息无效");
-      Object.assign(saved,{latent_path:result.latent_path,latent_sha256:result.latent_sha256,
-        boundary_latent_path:result.latent_path,boundary_latent_sha256:result.latent_sha256,
-        cache_status:"ready",cache_width:result.width,cache_height:result.height});
-      this.transientMessage = "导入视频续接缓存已建立，可作为后段视频延长来源。";
-    } catch (error) {
-      version.cache_status="failed";
-      version.cache_error=String(error?.message || error);
-      this.transientMessage="视频保留，续接缓存未完成："+version.cache_error;
-    } finally {
-      this.importCacheBusy=false;
-      this.sync();
-    }
-  }
-
   async importSegmentVideo(shot, file) {
     if (!file || this.inferMediaType(file) !== "video") throw new Error("请选择视频文件");
     if (this.autoAssemblyActive || this.state.metadata?.render_run_id || this.importingSegmentVideo) {
@@ -1386,33 +1329,25 @@ class CineTimelineWidget {
         video.onerror = () => { clearTimeout(timer); reject(new Error("浏览器无法读取此视频，请转换为 MP4/H.264 后导入")); };
         video.preload = "metadata"; video.src = url;
       });
-      if (!Number.isFinite(info.duration) || info.width < 1) {
+      if (!Number.isFinite(info.duration) || info.width < 1 || Math.abs(info.duration - expected) > 1 / 24 + 0.001) {
         throw new Error(`视频为 ${Number(info.duration).toFixed(2)} 秒，当前分段为 ${expected.toFixed(2)} 秒；请先调整分段时长或裁切视频`);
       }
       const id = "IMPORT_" + globalThis.crypto.randomUUID();
       const assetId = await this.uploadInputFile(file, "CineTimeline/imported_segments/" + id, "output");
-      const response = await api.fetchApi("/cinetimeline/import-normalize", {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({asset_id: assetId, duration: expected}),
-      });
-      const imported = await response.json();
-      if (!response.ok || !imported.asset_id) throw new Error(imported.error || "导入时长核验失败");
       const target = this.state.shots.find(item => item.shot_id === targetId);
       if (target !== shot || target.start_frame !== start || target.end_frame !== end || this.state.metadata?.render_run_id || this.autoAssemblyActive) {
         throw new Error("导入期间分段已改变或开始生成，视频已上传但未替换分段");
       }
       const render = this.ensureShotRenderMetadata(target);
-      render.versions.push({version_id: id, asset_id: imported.asset_id, storage_type: "output",
-        source_asset_id: assetId, source_frames: imported.source_frames,
+      render.versions = [{version_id: id, asset_id: assetId, storage_type: "output",
         created_at: new Date().toISOString(), note: "导入视频（未建立续接缓存）", approved: false,
         imported_video: true, frames: end - start, clip_start_seconds: 0,
         clip_duration_seconds: expected, width: info.width, height: info.height,
-        latent_path: "", latent_sha256: "", boundary_latent_path: "", boundary_latent_sha256: ""});
+        latent_path: "", latent_sha256: "", boundary_latent_path: "", boundary_latent_sha256: ""}];
       render.active_version = id; render.status = "generated";
       if (this.state.metadata?.complete_movie) this.state.metadata.complete_movie.stale = true;
-      this.transientMessage = `${targetId} 已加载视频，旧版本保留；续接缓存尚未建立`;
+      this.transientMessage = `${targetId} 已加载视频，已替换当前结果；续接缓存尚未建立`;
       this.sync();
-      await this.buildImportedCache(target, render.versions.find(v=>v.version_id===id));
     } finally {
       video.onloadedmetadata = video.onerror = null;
       video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url);
@@ -1808,8 +1743,7 @@ class CineTimelineWidget {
       block.append(el("span", "cine-shot-mode", "纯文生"));
     }
     const caption = el("div", "cine-shot-caption");
-    caption.append(el("strong", "", shotDisplayLabel(this.state.shots, shot)));
-    caption.title = "内部编号：" + shot.shot_id;
+    caption.append(el("strong", "", shot.shot_id));
     caption.append(el("span", "cine-duration", framesToSeconds(shot.end_frame - shot.start_frame).toFixed(1) + "s"));
     block.append(caption);
     const durationHandle = el("span", "cine-duration-handle");
@@ -1999,6 +1933,7 @@ class CineTimelineWidget {
     const type = ["input", "output", "temp"].includes(version?.storage_type) ? version.storage_type : "output";
     const params = new URLSearchParams({ filename, type });
     if (subfolder) params.set("subfolder", subfolder);
+    params.set("v", String(version?.version_id || version?.created_at || "current"));
     return "/view?" + params;
   }
 
@@ -2414,12 +2349,11 @@ class CineTimelineWidget {
 
     const duration = framesToSeconds(shot.end_frame - shot.start_frame).toFixed(1);
     const summary = el("summary", "cine-settings-summary");
-    summary.append(el("strong", "", "当前片段 · " + shotDisplayLabel(this.state.shots, shot)));
+    summary.append(el("strong", "", "当前片段 · " + shot.shot_id));
     summary.append(el("span", "cine-settings-badge", duration + " 秒"));
     panel.append(summary);
 
     const fields = el("div", "cine-fields");
-    this.objectField(fields, "分段名称（剧情名称）", shot, "title");
     const promptEditor = this.shotTextarea(fields, "片段提示词（可包含多个镜头）", shot, "local_prompt");
     const primary = el("div", "cine-primary-row");
     this.shotDurationField(primary, shot);
@@ -2444,7 +2378,7 @@ class CineTimelineWidget {
       ));
     }
     const actions = el("div", "cine-actions");
-    const rerender = this.button("生成当前片段", () => this.queueSingleShot(shot, {
+    const rerender = this.button(this.ensureShotRenderMetadata(shot).versions.length ? "重新生成并覆盖" : "生成片段并保存", () => this.queueSingleShot(shot, {
       promptSnapshot: promptEditor.value,
     }));
     rerender.dataset.cineSegmentAction = "generate";
@@ -2469,17 +2403,14 @@ class CineTimelineWidget {
     });
     importVideo.disabled = this.autoAssemblyActive || Boolean(this.state.metadata?.render_run_id) || Boolean(this.importingSegmentVideo);
     importVideo.dataset.cineSegmentAction = "import";
-    importVideo.title = "将已有视频作为本段的新结果版本，保留旧版本；时长须与分段一致";
+    importVideo.title = "将已有视频替换为本段唯一当前结果；时长须与分段一致";
     actions.append(importVideo);
     actions.append(this.button("删除当前片段", () => this.deleteCurrentShot(), "danger"));
     fields.append(actions);
     const activeRender = this.ensureShotRenderMetadata(shot);
     const activeVideo = activeRender.versions.find(item => item.version_id === activeRender.active_version);
     if (activeVideo?.imported_video && !activeVideo.latent_path) {
-      fields.append(el("div", "cine-note pending", this.importCacheBusy ? "续接缓存正在排队或建立；视频仍可预览。" : "尚无续接缓存："+(activeVideo.cache_error || "可点击下方按钮建立")));
-      const rebuild=this.button("建立 / 重试续接缓存",()=>this.buildImportedCache(shot,activeVideo));
-      rebuild.disabled=Boolean(this.importCacheBusy || this.autoAssemblyActive || this.state.metadata?.render_run_id);
-      fields.append(rebuild);
+      fields.append(el("div", "cine-note pending", "已导入视频：可预览和串联；尚未建立潜空间续接缓存，不能作为后段的运动续接源。"));
     }
     panel.append(fields);
     return panel;
@@ -3121,12 +3052,9 @@ if (!globalThis.__cineTimelineEditorV98) {
       // Preserve one canonical widget of each kind even when its value is empty;
       // older logic renamed empty canonical widgets and created duplicates.
       const otherWidgets = widgets.filter((widget) => widget !== sourceWidget);
-      let targetWidget = otherWidgets.find((widget) => /^SEGMENT_\d+$/i.test(String(widget?.value || "").trim()))
-        || otherWidgets.find((widget) => widget.name === "render_target_shot_id")
-        || null;
-      let runWidget = otherWidgets.find((widget) => /^[0-9a-f-]{24,}$/i.test(String(widget?.value || "").trim()))
-        || otherWidgets.find((widget) => widget.name === "render_run_id")
-        || null;
+      const queueBinding = resolveTimelineQueueWidgets(widgets, sourceWidget);
+      let targetWidget = queueBinding.target;
+      let runWidget = queueBinding.run;
       if (targetWidget) targetWidget.name = "render_target_shot_id";
       if (runWidget) runWidget.name = "render_run_id";
       for (const widget of otherWidgets) {
@@ -3246,9 +3174,7 @@ if (!globalThis.__cineTimelineEditorV98) {
             };
             // ComfyUI may apply saved widget values after nodeCreated. Rebind
             // by value instead of trusting the earlier positional widget map.
-            const source = widgets.find(isTimelineState);
-            const target = widgets.find((widget) => /^SEGMENT_\d+$/i.test(String(widget?.value || "").trim()));
-            const run = widgets.find((widget) => /^[0-9a-f-]{24,}$/i.test(String(widget?.value || "").trim()));
+            const { source, target, run } = resolveTimelineQueueWidgets(widgets);
             if (source) {
               editor.sourceWidget = source;
               source.name = "timeline_state";

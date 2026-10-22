@@ -28,7 +28,7 @@ const ZH_EN = {
   "全局设置": "Global Settings", "全局提示词": "Global Prompt", "全局负面提示词": "Global Negative Prompt", "通用参考": "Global References",
   "当前片段": "Current Segment", "片段提示词（可包含多个镜头）": "Segment Prompt (may contain multiple shots)", "片段时长（秒）": "Segment Duration (seconds)",
   "转场": "Transition", "直接切换": "Cut", "叠化": "Dissolve", "淡入淡出": "Fade", "匹配剪辑": "Match Cut",
-  "片段参考": "Segment References", "当前片段暂无专属参考。": "No segment-specific references.", "生成当前片段": "Generate Current Segment", "删除当前片段": "Delete Current Segment",
+  "片段参考": "Segment References", "当前片段暂无专属参考。": "No segment-specific references.", "生成当前片段": "Generate Current Segment", "生成片段并保存": "Generate and Save Segment", "重新生成并覆盖": "Regenerate and Replace", "当前片段结果": "Current Segment Result", "删除当前片段": "Delete Current Segment",
   "人物": "Character", "服装": "Costume", "场景": "Scene", "道具": "Prop", "姿态": "Pose", "故事板": "Storyboard", "首帧": "First Frame", "尾帧": "Last Frame", "风格": "Style",
   "运动": "Motion", "视频": "Video", "音频": "Audio", "声音参考": "Audio Reference", "图片": "Image",
   "纯文生": "Text-to-video", "尾帧续接": "Last-frame Continuity", "运动上下文续接": "Motion-context Continuity", "续接源已过期": "Continuity Source Stale",

@@ -1,5 +1,5 @@
 {
-  "id": "083f7155-cc85-4fc5-b4fc-f8fa7b92d170",
+  "id": "c3aed585-a31e-45a3-9fe1-916b7e3aca27",
   "revision": 0,
   "last_node_id": 31,
   "last_link_id": 42,
@@ -173,7 +173,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "CineTimelineEditor"
+        "Node name for S&R": "CineTimelineEditor",
+        "cnr_id": "cine-timeline",
+        "ver": "0.1.0"
       },
       "widgets_values": [
         "{\n  \"fps\": 24, \"total_frames\": 25,\n  \"shots\": [{\"shot_id\": \"SHOT_001\", \"start_frame\": 0, \"end_frame\": 25, \"global_prompt\": \"cinematic live-action family scene, an Asian mother and her young son remain visually consistent, realistic natural lighting\", \"local_prompt\": \"the mother in a dark red dress waits on a quiet railway platform; near the end her young son in a pale green shirt walks into frame and stands beside her, medium shot, gentle lateral camera movement\", \"negative_prompt\": \"flicker, identity drift, warped anatomy, text, watermark\", \"camera\": \"slow lateral dolly\"}],\n  \"references\": [\n    {\"reference_id\": \"MOTHER\", \"type\": \"character\", \"target_id\": \"CHAR_MOTHER\", \"image_index\": 0, \"start_frame\": 0, \"end_frame\": 25, \"strength\": 0.85, \"adapter\": \"guide\", \"priority\": 100},\n    {\"reference_id\": \"SON\", \"type\": \"character\", \"target_id\": \"CHAR_SON\", \"image_index\": 1, \"start_frame\": 16, \"end_frame\": 25, \"strength\": 0.75, \"adapter\": \"guide\", \"priority\": 90}\n  ], \"audio\": [], \"subtitles\": []\n}"
@@ -237,7 +239,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "CineTimelineLTXAdapter"
+        "Node name for S&R": "CineTimelineLTXAdapter",
+        "cnr_id": "cine-timeline",
+        "ver": "0.1.0"
       },
       "widgets_values": [
         "SHOT_001",
@@ -1167,7 +1171,9 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "CineTimelineLTXGuideSlot"
+        "Node name for S&R": "CineTimelineLTXGuideSlot",
+        "cnr_id": "cine-timeline",
+        "ver": "0.1.0"
       },
       "widgets_values": [
         0
@@ -1212,7 +1218,7 @@
         "Node name for S&R": "LTXICLoRALoaderModelOnly"
       },
       "widgets_values": [
-        "视频\\LTX\\动作\\LTX2.3-IC-LORA-Dual双人对话.safetensors",
+        "视频\\LTX\\行为\\LTX2.3-IC-LORA-Dual双人对话.safetensors",
         1.0
       ]
     },

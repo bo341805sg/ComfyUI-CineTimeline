@@ -143,10 +143,11 @@ class CineTimelinePlan:
             # Never round down: the finalizer must have enough frames after
             # removing the pinned context to deliver the requested duration.
             frame_count = upper
-        # Keep old graph selectors compatible; new graphs use CinePostprocessMode.
-        postprocess_mode = str(selected.get("metadata", {}).get("postprocess_mode", "rtx_vsr"))
-        hq_refinement = postprocess_mode == "hq_latent"
-        single_pass = postprocess_mode == "single_pass"
+        # Legacy outputs remain in place so older workflow graphs keep their
+        # socket indices, but production now has one fixed image route:
+        # first-pass decode -> RTX VSR. No H3 second pass is selected here.
+        hq_refinement = False
+        single_pass = False
         safe_shot = re.sub(
             r"[^a-zA-Z0-9_-]+", "_", str(selected.get("shot_id", "segment"))
         ).strip("_") or "segment"
@@ -162,7 +163,7 @@ class CineTimelinePlan:
             "source_version_id": str((previous_version or {}).get("version_id", "")),
             "source_latent_path": str((previous_version or {}).get("latent_path", "")),
             "source_latent_sha256": str((previous_version or {}).get("latent_sha256", "")).lower(),
-            "save_prefix": f"CineTimeline/Latents/{safe_shot}/{safe_run}/continuation",
+            "save_prefix": f"ComfyOS/CineTimeline/Latents/{safe_shot}/{safe_run}/continuation",
             "shot_id": str(selected.get("shot_id", "")),
             "render_run_id": run_id,
         }

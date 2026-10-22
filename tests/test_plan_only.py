@@ -28,6 +28,33 @@ nodes = load_nodes()
 
 
 class PlanOnlyPluginTests(unittest.TestCase):
+    def test_reference_renumbering_does_not_cascade(self):
+        timeline = json.loads(nodes.DEFAULT_STUDIO_TIMELINE)
+        timeline["global_prompt"] = ""
+        timeline["shots"][0]["local_prompt"] = "A=<Picture 2>; B=<Picture 3>"
+        timeline["references"] = [
+            {"reference_id": f"I{n}", "type": "character", "media_type": "image",
+             "media_order": n, "start_frame": 0, "end_frame": 120,
+             "strength": 1, "priority": 10-n, "asset_id": f"safe-{n}.png"}
+            for n in (2, 3)
+        ]
+        result = nodes.CineTimelinePlan().build(object(), json.dumps(timeline))
+        self.assertEqual(result[1], "A=<Picture 1>; B=<Picture 2>")
+
+    def test_local_target_in_editor_metadata_overrides_old_connected_package(self):
+        connected = json.loads(nodes.DEFAULT_STUDIO_TIMELINE)
+        connected["shots"][0]["local_prompt"] = "old cached scene"
+        editor = json.loads(nodes.DEFAULT_STUDIO_TIMELINE)
+        editor["shots"][0]["shot_id"] = "SEGMENT_002"
+        editor["shots"][0]["local_prompt"] = "current edited scene"
+        editor["metadata"] = {"render_target_shot_id": "SEGMENT_002", "render_run_id": "run-current"}
+        result = nodes.CineTimelinePlan().build(object(), json.dumps(connected), json.dumps(editor))
+        self.assertIn("current edited scene", result[1])
+        self.assertNotIn("old cached scene", result[1])
+        extension = json.loads(result[4])
+        self.assertEqual(extension["shot_id"], "SEGMENT_002")
+        self.assertEqual(extension["render_run_id"], "run-current")
+
     def test_only_cine_timeline_plan_is_registered(self):
         self.assertEqual(
             set(nodes.NODE_CLASS_MAPPINGS),
@@ -52,12 +79,13 @@ class PlanOnlyPluginTests(unittest.TestCase):
         self.assertIn('"schema":"cine_reference_plan"', result[5])
         self.assertFalse(result[6])
 
-    def test_single_pass_is_an_explicit_route_separate_from_hq(self):
+    def test_legacy_postprocess_mode_cannot_reenable_second_pass(self):
         timeline = json.loads(nodes.DEFAULT_STUDIO_TIMELINE)
-        timeline["shots"][0]["metadata"]["postprocess_mode"] = "single_pass"
-        result = nodes.CineTimelinePlan().build(object(), json.dumps(timeline))
-        self.assertFalse(result[3])
-        self.assertTrue(result[6])
+        for mode in ("single_pass", "hq_latent", "rtx_vsr"):
+            timeline["shots"][0]["metadata"]["postprocess_mode"] = mode
+            result = nodes.CineTimelinePlan().build(object(), json.dumps(timeline))
+            self.assertFalse(result[3])
+            self.assertFalse(result[6])
 
     def test_segment_reference_plan_filters_and_renumbers_images(self):
         timeline = json.loads(nodes.DEFAULT_STUDIO_TIMELINE)

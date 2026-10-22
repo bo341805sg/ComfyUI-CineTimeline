@@ -55,7 +55,7 @@ class CineExactSegment:
             if int(video.shape[2]) != {39:12,22:7,5:2}[window]:
                 raise ValueError('H3 boundary VAE frame grid changed')
             encoded_audio, _ = helper._encode_tail_audio(audio_vae, native_sound, window/fps)
-            prefix = str(plan.get('save_prefix') or 'CineTimeline/boundaries/segment') + '_visible_boundary'
+            prefix = str(plan.get('save_prefix') or 'H3-CineTimeline/boundaries/segment') + '_visible_boundary'
             boundary = cls().save({'samples':[video,encoded_audio]},prefix,0)[0]
             action = f'encode visible native tail {window} frames'
         summary = f'trim {start}, deliver {count} frames at {fps} fps; {action}; raw={firstpass_latent_path}'

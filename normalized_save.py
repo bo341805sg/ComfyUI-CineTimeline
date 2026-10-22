@@ -7,6 +7,7 @@ import folder_paths
 from comfy.cli_args import args
 from comfy_api.latest import Input, Types, io, ui
 
+from .single_result_storage import identity_from_prompt, segment_target, publish_video, retire_previous_video
 from .routes import _normalize_saved_video_audio
 
 
@@ -22,7 +23,7 @@ class CineSaveNormalizedVideo(io.ComfyNode):
             description="Saves a video and applies EBU R128 loudness normalization to its audio.",
             inputs=[
                 io.Video.Input("video"),
-                io.String.Input("filename_prefix", default="CineTimeline/segments/segment"),
+                io.String.Input("filename_prefix", default="H3-CineTimeline/segments/segment"),
                 io.Combo.Input("format", options=Types.VideoContainer.as_input(), default="mp4"),
                 io.DynamicCombo.Input(
                     "codec",
@@ -75,16 +76,20 @@ class CineSaveNormalizedVideo(io.ComfyNode):
 
         file = f"{filename}_{counter:05}_.{Types.VideoContainer.get_extension(format)}"
         path = os.path.join(full_output_folder, file)
-        video.save_to(
-            path,
-            format=Types.VideoContainer(format),
-            codec=codec_name,
-            metadata=metadata,
-            crf=encoding.get("crf"),
-        )
-        _normalize_saved_video_audio(path)
-
+        identity = identity_from_prompt(cls.hidden.prompt) if latent_path else None
+        if identity:
+            target = segment_target(folder_paths.get_output_directory(), *identity,
+                                    Types.VideoContainer.get_extension(format))
+            path, file = str(target), target.name
+            subfolder = str(target.parent.relative_to(folder_paths.get_output_directory()))
         manifest = cls._segment_manifest(latent_path, width, height)
+        def save(temporary):
+            video.save_to(temporary, format=Types.VideoContainer(format), codec=codec_name,
+                          metadata=metadata, crf=encoding.get("crf"))
+            _normalize_saved_video_audio(temporary)
+        publish_video(path, save)
+        if identity:
+            retire_previous_video(folder_paths.get_output_directory(), cls.hidden.prompt, path)
 
         manifest_json = json.dumps(manifest, ensure_ascii=False) if manifest else ""
         preview_ui = ui.PreviewVideo(

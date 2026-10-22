@@ -17,6 +17,24 @@ for name in ("core", "keyframe_node"):
 nodes = sys.modules[f"{PACKAGE}.keyframe_node"]
 
 
+def test_keyframe_neutralizes_bare_and_bracketed_provider_labels():
+    text = "Picture 1 at frame 0; <Picture 2> at frame 119; Image #3; <Subject 4>"
+    result = nodes._neutralize_keyframe_media_tags(text)
+    assert result == "关键帧图像1 at frame 0; 关键帧图像2 at frame 119; 关键帧图像3; 关键帧图像4"
+
+
+def test_unknown_render_target_does_not_generate_first_segment():
+    try:
+        nodes.CineTimelineKeyframePlan().build(
+            object(), timeline_state=nodes.DEFAULT_KEYFRAME_TIMELINE,
+            render_target_shot_id="SEGMENT_MISSING",
+        )
+    except nodes.TimelineValidationError as exc:
+        assert "target does not exist" in str(exc)
+    else:
+        raise AssertionError("missing target must not fall back to the first segment")
+
+
 def test_default_keyframe_segment_compiles_first_and_last():
     data = json.loads(nodes.DEFAULT_KEYFRAME_TIMELINE)
     data["references"] = [
@@ -49,7 +67,7 @@ def test_rejects_keyframes_without_boundary_anchors():
     try:
         nodes.compile_keyframe_timeline(json.dumps(data))
     except nodes.TimelineValidationError as exc:
-        assert "boundaries" in str(exc)
+        assert "segment start" in str(exc)
     else:
         raise AssertionError("missing first-frame anchor must fail")
 
@@ -77,6 +95,11 @@ def test_targeted_video_extension_uses_editor_active_latent():
         "metadata": {"postprocess_mode": "rtx_vsr"},
     })
     editor["total_frames"] = 240
+    editor["references"] = [
+        {"reference_id": str(frame), "scope": "shot", "shot_id": "SEGMENT_002",
+         "media_type": "image", "keyframe_frame": frame, "asset_id": "scene.png"}
+        for frame in (120, 180, 239)
+    ]
 
     result = nodes.CineTimelineKeyframePlan().build(
         object(), json.dumps(connected), json.dumps(editor), "SEGMENT_002", "RUN2"
@@ -87,16 +110,36 @@ def test_targeted_video_extension_uses_editor_active_latent():
     assert extension["source_version_id"] == "V1"
     assert extension["source_latent_path"] == r"G:\output\segment_1.safetensors"
     assert extension["source_latent_sha256"] == "a" * 64
+    guides = json.loads(result[5])["guides"]
+    assert [g["global_frame"] for g in guides] == [120, 180, 239]
+    assert [g["local_frame"] for g in guides] == [22, 82, 141]
+    assert json.loads(result[5])["context_frame_offset"] == 22
+
+
+def test_legacy_postprocess_mode_cannot_reenable_second_pass():
+    for mode in ("single_pass", "hq_latent", "rtx_vsr"):
+        data = json.loads(nodes.DEFAULT_KEYFRAME_TIMELINE)
+        data["shots"][0]["metadata"]["postprocess_mode"] = mode
+        result = nodes.CineTimelineKeyframePlan().build(
+            object(), timeline_state=json.dumps(data)
+        )
+        assert result[3] is False
+        assert result[6] is False
 
 
 def test_editor_metadata_target_selects_second_segment_when_optional_input_is_empty():
-    timeline = _timeline()
+    timeline = json.loads(nodes.DEFAULT_KEYFRAME_TIMELINE)
+    timeline["total_frames"] = 240
+    timeline["shots"].append({
+        "shot_id": "SEGMENT_002", "start_frame": 120, "end_frame": 240,
+        "local_prompt": "A fully clothed adult walks beside the lake.",
+        "transition": "cut", "metadata": {},
+    })
     timeline["metadata"] = {
         "mode": "keyframe", "render_target_shot_id": "SEGMENT_002", "render_run_id": "RUN_META"
     }
-    timeline["shots"][1]["transition"] = "motion_context"
     model = object()
-    result = CineTimelineKeyframePlan().build(model, timeline_state=json.dumps(timeline))
+    result = nodes.CineTimelineKeyframePlan().build(model, timeline_state=json.dumps(timeline))
     extension = json.loads(result[4])
     assert json.loads(result[5])["segment_id"] == "SEGMENT_002"
     assert extension["shot_id"] == "SEGMENT_002"
