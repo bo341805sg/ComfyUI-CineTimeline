@@ -10,8 +10,8 @@ const TIMELINE_SIZE_LAYOUT_VERSION = 7;
 const TIMELINE_DEFAULT_HEIGHT = 920;
 const TIMELINE_MIN_NODE_HEIGHT = 720;
 const TIMELINE_MIN_NODE_WIDTH = 760;
-const TIMELINE_MAX_NODE_WIDTH = 1600;
-const TIMELINE_MAX_NODE_HEIGHT = 1800;
+const TIMELINE_MAX_NODE_WIDTH = Number.POSITIVE_INFINITY;
+const TIMELINE_MAX_NODE_HEIGHT = Number.POSITIVE_INFINITY;
 const CINE_BUTTON_ACTIONS = globalThis.__cineTimelineButtonActions ||= new Map();
 let cineButtonActionSequence = Number(globalThis.__cineTimelineButtonActionSequence || 0);
 const TIMELINE_MIN_HEIGHT = 420;
@@ -335,14 +335,46 @@ function installTimelineResponsiveSizing(node, root, insets) {
     const rawWidth = num(target[0]);
     const width = Math.max(TIMELINE_MIN_NODE_WIDTH, rawWidth || adaptiveTimelineDefaultWidth());
     const hostWidth = Math.max(0, width - insets.width);
+    if (sync.lastHost === host && sync.lastWidth === hostWidth) return;
+    sync.lastHost = host;
+    sync.lastWidth = hostWidth;
     host.style.setProperty("--cine-timeline-host-width", `${hostWidth}px`);
     root.style.width = "calc(var(--cine-timeline-host-width) - 16px)";
     root.style.height = "calc(100% - 16px)";
   };
+  const manuallyResizing = () => app.canvas?.resizing_node === node || app.canvas?.node_resizing === node;
+  const nativeSetSize = node.setSize?.bind(node);
+  if (nativeSetSize && !node._cineTimelineProtectedSetSize) {
+    node._cineTimelineProtectedSetSize = true;
+    node.setSize = function (size) {
+      const desired = this._cineTimelineDesiredSize;
+      const requested = (Array.isArray(size) || ArrayBuffer.isView(size)) ? Array.from(size) : Array.from(this.size || []);
+      if (!manuallyResizing() && Array.isArray(desired)) {
+        requested[0] = Math.max(Number(requested[0]) || 0, desired[0]);
+        requested[1] = Math.max(Number(requested[1]) || 0, desired[1]);
+      }
+      return nativeSetSize(requested);
+    };
+  }
   node.onResize = function (size) {
+    const requested = (Array.isArray(size) || ArrayBuffer.isView(size)) ? Array.from(size) : this.size;
+    if (Number.isFinite(Number(requested?.[0])) && Number.isFinite(Number(requested?.[1]))
+        && Number(requested[0]) >= TIMELINE_MIN_NODE_WIDTH && Number(requested[1]) >= TIMELINE_MIN_NODE_HEIGHT) {
+      const prior = this._cineTimelineDesiredSize || requested;
+      const desired = manuallyResizing() ? [...requested] : [Math.max(prior[0],requested[0]),Math.max(prior[1],requested[1])];
+      this._cineTimelineDesiredSize = desired;
+      this.properties ??= {};
+      this.properties.cineTimelineUserSize = [...desired];
+    }
     const result = original?.apply(this, arguments);
-    sync(size || this.size);
-    requestAnimationFrame(() => sync(this.size));
+    sync(this._cineTimelineDesiredSize || this.size);
+    if (!this._cineTimelineResizeFrame) {
+      this._cineTimelineResizeFrame = requestAnimationFrame(() => {
+        this._cineTimelineResizeFrame = 0;
+        restoreTimelineNodeSize(this,this._cineTimelineDesiredSize);
+        sync(this.size);
+      });
+    }
     return result;
   };
   const host = root.parentElement;
@@ -355,6 +387,8 @@ function installTimelineResponsiveSizing(node, root, insets) {
   sync.disconnect = () => {
     cancelAnimationFrame(resizeFrame);
     observer.disconnect();
+    if (node._cineTimelineResizeFrame) cancelAnimationFrame(node._cineTimelineResizeFrame);
+    node._cineTimelineResizeFrame = 0;
   };
   return sync;
 }
@@ -372,7 +406,6 @@ function restoreTimelineNodeSize(node, size) {
     node.cineTimelineEditor?.syncPanel?.(stable);
   };
   apply();
-  requestAnimationFrame(() => { apply(); requestAnimationFrame(apply); });
 }
 
 class CineTimelineWidget {
@@ -3143,7 +3176,9 @@ if (!globalThis.__cineTimelineEditorV98) {
       if (!["CineTimelineEditor", "CineTimelineStudio", "CineTimelinePlan", "CineTimelineKeyframePlan"].includes(nodeData.name)) return;
       const originalConfigure = nodeType.prototype.onConfigure;
       nodeType.prototype.onConfigure = function (info) {
-        const saved = Array.isArray(info?.size) ? [...info.size] : [...(this.size || [])];
+        const persistentSize = info?.properties?.cineTimelineUserSize;
+        const saved = Array.isArray(persistentSize) && persistentSize.length === 2 && persistentSize.every(v=>Number.isFinite(Number(v)) && Number(v)>0)
+          ? [...persistentSize] : Array.isArray(info?.size) ? [...info.size] : [...(this.size || [])];
         const savedVersion = num(info?.properties?.cineDefaultSizeVersion);
         const result = originalConfigure?.apply(this, arguments);
         const invalidSavedSize = (
@@ -3152,7 +3187,7 @@ if (!globalThis.__cineTimelineEditorV98) {
           num(saved?.[1]) < TIMELINE_MIN_NODE_HEIGHT ||
           num(saved?.[1]) > TIMELINE_MAX_NODE_HEIGHT
         );
-        const needsMigration = savedVersion < TIMELINE_SIZE_LAYOUT_VERSION || invalidSavedSize;
+        const needsMigration = invalidSavedSize;
         const restored = needsMigration
           ? [adaptiveTimelineDefaultWidth(), TIMELINE_DEFAULT_HEIGHT]
           : [num(saved?.[0]), num(saved?.[1])];
@@ -3160,7 +3195,7 @@ if (!globalThis.__cineTimelineEditorV98) {
         this.properties ??= {};
         this.properties.cineDefaultSizeVersion = TIMELINE_SIZE_LAYOUT_VERSION;
         const applyConfiguredSize = () => {
-          restoreTimelineNodeSize(this, restored);
+          restoreTimelineNodeSize(this, this._cineTimelineDesiredSize || restored);
           const editor = this.cineTimelineEditor;
           if (editor) {
             const widgets = this.widgets || [];
@@ -3188,11 +3223,28 @@ if (!globalThis.__cineTimelineEditorV98) {
               run.name = "render_run_id";
             }
           }
-          this.cineTimelineEditor?.reloadState();
+          const sourceValue = String(this.cineTimelineEditor?.sourceWidget?.value || "");
+          if (this.cineTimelineEditor && this._cineTimelineConfiguredSource !== sourceValue) {
+            this._cineTimelineConfiguredSource = sourceValue;
+            this.cineTimelineEditor.reloadState();
+          }
         };
         applyConfiguredSize();
         requestAnimationFrame(applyConfiguredSize);
         for (const delay of [50, 250, 1000]) setTimeout(applyConfiguredSize, delay);
+        return result;
+      };
+      const originalSerialize = nodeType.prototype.onSerialize;
+      nodeType.prototype.onSerialize = function(info) {
+        const result = originalSerialize?.apply(this, arguments);
+        const size = this._cineTimelineDesiredSize || this.size;
+        if (Array.isArray(size) && size.length === 2) {
+          this.properties ??= {};
+          this.properties.cineTimelineUserSize = [...size];
+          info.properties ??= {};
+          info.properties.cineTimelineUserSize = [...size];
+          info.size = [...size];
+        }
         return result;
       };
       const originalRemoved = nodeType.prototype.onRemoved;

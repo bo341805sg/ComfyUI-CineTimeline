@@ -78,7 +78,10 @@ class CineSaveNormalizedVideo(io.ComfyNode):
         path = os.path.join(full_output_folder, file)
         identity = identity_from_prompt(cls.hidden.prompt) if latent_path else None
         if identity:
-            target = segment_target(folder_paths.get_output_directory(), *identity,
+            storage_output = folder_paths.get_output_directory()
+            if str(filename_prefix).replace('\\', '/').startswith('ComfyOS/'):
+                storage_output = os.path.join(storage_output, 'ComfyOS')
+            target = segment_target(storage_output, *identity,
                                     Types.VideoContainer.get_extension(format))
             path, file = str(target), target.name
             subfolder = str(target.parent.relative_to(folder_paths.get_output_directory()))
