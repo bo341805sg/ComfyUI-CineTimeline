@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import subprocess
-import tempfile
 import uuid
 from pathlib import Path
 
 from aiohttp import web
 import folder_paths
 from server import PromptServer
+
+from .segment_assembly import assemble_segments
 
 
 def _safe_output_asset(asset_id: str) -> Path:
@@ -167,31 +169,7 @@ async def assemble_saved_segments(request: web.Request) -> web.Response:
         final_dir.mkdir(parents=True, exist_ok=True)
         filename = f"complete_{uuid.uuid4().hex[:12]}.mp4"
         destination = final_dir / filename
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8", delete=False, dir=final_dir) as handle:
-            list_path = Path(handle.name)
-            for path in paths:
-                escaped = path.as_posix().replace("'", "'\\''")
-                handle.write(f"file '{escaped}'\n")
-        try:
-            process = subprocess.run(
-                [
-                    _ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-y",
-                    "-f", "concat", "-safe", "0", "-i", str(list_path),
-                    "-map", "0", "-c", "copy", "-movflags", "+faststart", str(destination),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=600,
-                check=False,
-            )
-        finally:
-            list_path.unlink(missing_ok=True)
-        if process.returncode != 0 or not destination.is_file():
-            destination.unlink(missing_ok=True)
-            detail = (process.stderr or process.stdout or "FFmpeg 串联失败").strip()
-            raise RuntimeError(detail[-1000:])
+        await asyncio.to_thread(assemble_segments, _ffmpeg_executable(), paths, destination)
         relative = destination.relative_to(output_root).as_posix()
         return web.json_response({
             "ok": True,
@@ -202,5 +180,5 @@ async def assemble_saved_segments(request: web.Request) -> web.Response:
             "fps": expected[2],
             "segments": len(paths),
         })
-    except (ValueError, RuntimeError, subprocess.SubprocessError) as error:
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         return web.json_response({"ok": False, "error": str(error)}, status=400)
